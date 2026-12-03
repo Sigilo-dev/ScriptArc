@@ -5,6 +5,7 @@ import { advancePlaybackDeadline, progressPercentToCursor } from "./playbackStat
 export function usePlayback(
   words: ComputedRef<ReadingWord[]>,
   durationForWord: (word: ReadingWord) => number,
+  onAdvance: (firstReached: number, lastReached: number) => void,
 ) {
   const cursor = ref(0);
   const isPlaying = ref(false);
@@ -48,12 +49,18 @@ export function usePlayback(
     clockTimer = undefined;
   }
 
+  function advanceCursor(nextCursor: number) {
+    const firstReached = cursor.value + 1;
+    cursor.value = nextCursor;
+    if (firstReached <= nextCursor) onAdvance(firstReached, nextCursor);
+  }
+
   function pause() {
     if (isPlaying.value) {
       const now = performance.now();
       if (now >= segmentDeadline) {
         const next = advancePlaybackDeadline(cursor.value, durations.value, segmentDeadline, now);
-        cursor.value = next.cursor;
+        advanceCursor(next.cursor);
         if (next.finished) {
           finishPlayback();
           return;
@@ -101,7 +108,7 @@ export function usePlayback(
     if (!isPlaying.value) return;
     const now = performance.now();
     const next = advancePlaybackDeadline(cursor.value, durations.value, segmentDeadline, now);
-    cursor.value = next.cursor;
+    advanceCursor(next.cursor);
     if (next.finished) {
       finishPlayback();
       return;
@@ -141,7 +148,7 @@ export function usePlayback(
 
   function next() {
     pause();
-    cursor.value = Math.min(words.value.length, cursor.value + 1);
+    advanceCursor(Math.min(words.value.length, cursor.value + 1));
     currentSegmentDuration = 0;
     currentRemainingMilliseconds = 0;
     elapsedInCurrentWord = 0;

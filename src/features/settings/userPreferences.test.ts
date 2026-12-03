@@ -16,6 +16,7 @@ describe("user preferences", () => {
     const settings = {
       ...defaultUserPreferences,
       interfaceLanguage: "en" as const,
+      focusHeight: 30,
       theme: "custom:night" as const,
       customThemes: [
         { id: "night", name: "Night", baseTheme: "black" as const, palette: { ...THEME_PALETTES.black, accent: "#123abc" } },
@@ -72,6 +73,8 @@ describe("user preferences", () => {
     storage.setItem(USER_PREFERENCES_KEY, "invalid");
     expect(loadUserPreferences(storage)).toEqual(defaultUserPreferences);
     storage.setItem(USER_PREFERENCES_KEY, JSON.stringify({ defaultFontSize: 999, defaultWordsPerMinute: 1 }));
-    expect(loadUserPreferences(storage)).toMatchObject({ defaultFontSize: 96, defaultWordsPerMinute: 80 });
+    expect(loadUserPreferences(storage)).toMatchObject({ defaultFontSize: 96, defaultWordsPerMinute: 80, focusHeight: 50 });
+    storage.setItem(USER_PREFERENCES_KEY, JSON.stringify({ focusHeight: 110 }));
+    expect(loadUserPreferences(storage).focusHeight).toBe(75);
   });
 });

@@ -1,4 +1,5 @@
 import type { MarkdownBlock, MarkdownToken, ParsedMarkdownDocument } from "../../shared/types";
+import { SLIDE_CUE_MARKER, splitSlideCues } from "./slideCues";
 
 type EmphasisStyle = NonNullable<MarkdownToken["emphasis"]>;
 
@@ -27,8 +28,9 @@ export function parseMarkdown(sourceMarkdown: string): ParsedMarkdownDocument {
   const tokens: MarkdownToken[] = [];
   let lineOffset = 0;
 
-  const sourceLines = sourceMarkdown.split(/\r?\n/u);
-  const newlineLengths = [...sourceMarkdown.matchAll(/\r?\n/gu)].map((match) => match[0].length);
+  const { markdown, cueOffsets } = splitSlideCues(sourceMarkdown);
+  const sourceLines = markdown.split(/\r?\n/u);
+  const newlineLengths = [...markdown.matchAll(/\r?\n/gu)].map((match) => match[0].length);
   for (const [lineIndex, sourceLine] of sourceLines.entries()) {
     const line = sourceLine.trimEnd();
     if (line.trim()) {
@@ -110,7 +112,26 @@ export function parseMarkdown(sourceMarkdown: string): ParsedMarkdownDocument {
     spokenText: tokens.map((token) => token.spokenText).join(" "),
     blocks,
     tokens,
+    slideCuePositions: mapSlideCues(tokens, cueOffsets),
   };
+}
+
+// Anchor cues before the next word and restore token offsets into the original source.
+function mapSlideCues(tokens: MarkdownToken[], cueOffsets: number[]): Set<number> {
+  const positions = new Set<number>();
+  if (!cueOffsets.length) return positions;
+  let cuesBeforeStart = 0;
+  let cuesBeforeEnd = 0;
+  for (const token of tokens) {
+    const previousCount = cuesBeforeStart;
+    while (cuesBeforeStart < cueOffsets.length && cueOffsets[cuesBeforeStart] <= token.sourceStart) cuesBeforeStart += 1;
+    if (cuesBeforeStart > previousCount) positions.add(token.index);
+    while (cuesBeforeEnd < cueOffsets.length && cueOffsets[cuesBeforeEnd] < token.sourceEnd) cuesBeforeEnd += 1;
+    token.sourceStart += cuesBeforeStart * SLIDE_CUE_MARKER.length;
+    token.sourceEnd += cuesBeforeEnd * SLIDE_CUE_MARKER.length;
+  }
+  if (cuesBeforeStart < cueOffsets.length) positions.add(tokens.length);
+  return positions;
 }
 
 function prepareBlock(line: string): PreparedBlock {

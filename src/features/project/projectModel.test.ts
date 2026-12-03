@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SLIDE_CUE_MARKER } from "../markdown/slideCues";
 import { createProject, deserializeProject, serializeProject, updateProjectMarkdown } from "./projectModel";
 
 describe("project model", () => {
@@ -22,6 +23,22 @@ describe("project model", () => {
   it("clears word timings after source Markdown changes", () => {
     const project = { ...createProject("one two"), lastPosition: 1, manualTimings: [{ tokenIndex: 0, durationMilliseconds: 500 }] };
     expect(updateProjectMarkdown(project, "one changed")).toMatchObject({ manualTimings: [], lastPosition: 0 });
+  });
+
+  it("preserves saved manual timings and the reading position when a slide cue is added", () => {
+    const project = {
+      ...createProject("## one\r\n\r\ntwo"),
+      lastPosition: 1,
+      manualTimings: [{ tokenIndex: 0, durationMilliseconds: 500 }],
+    };
+    const sourceMarkdown = `## one\n\n${SLIDE_CUE_MARKER}two`;
+    const updated = updateProjectMarkdown(project, sourceMarkdown);
+    expect(deserializeProject(serializeProject(updated))).toMatchObject({
+      title: project.title,
+      sourceMarkdown,
+      lastPosition: project.lastPosition,
+      manualTimings: project.manualTimings,
+    });
   });
 
   it("migrates the first legacy format into the current version", () => {

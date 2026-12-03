@@ -6,6 +6,7 @@ import type {
   UserPreferences,
 } from "../../shared/types";
 import { parseMarkdown } from "../markdown/parseMarkdown";
+import { splitSlideCues } from "../markdown/slideCues";
 
 export const CURRENT_PROJECT_FORMAT = 2 as const;
 
@@ -14,6 +15,7 @@ export const defaultUserPreferences: UserPreferences = {
   theme: "white",
   customThemes: [],
   defaultFontSize: 56,
+  focusHeight: 50,
   defaultWordsPerMinute: 160,
   defaultLanguage: "es",
   countdownSeconds: 5,
@@ -40,7 +42,7 @@ export function createProject(
   return {
     formatVersion: CURRENT_PROJECT_FORMAT,
     id: createProjectId(),
-    title: inferProjectTitle(sourceMarkdown),
+    title: inferProjectTitle(splitSlideCues(sourceMarkdown).markdown),
     createdAt: timestamp,
     updatedAt: timestamp,
     sourceMarkdown,
@@ -57,12 +59,14 @@ export function createProject(
 }
 
 export function updateProjectMarkdown(project: ScriptProject, sourceMarkdown: string, now = new Date()): ScriptProject {
-  const sourceChanged = sourceMarkdown !== project.sourceMarkdown;
+  const { markdown } = splitSlideCues(sourceMarkdown);
+  const previousMarkdown = splitSlideCues(project.sourceMarkdown).markdown;
+  const readingTextChanged = markdown.replace(/\r\n/gu, "\n") !== previousMarkdown.replace(/\r\n/gu, "\n");
   return {
     ...project,
-    title: inferProjectTitle(sourceMarkdown),
+    title: inferProjectTitle(markdown),
     sourceMarkdown,
-    ...(sourceChanged ? { manualTimings: [], lastPosition: 0 } : {}),
+    ...(readingTextChanged ? { manualTimings: [], lastPosition: 0 } : {}),
     updatedAt: now.toISOString(),
   };
 }

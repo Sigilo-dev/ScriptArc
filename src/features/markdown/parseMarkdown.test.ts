@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { defaultAutomaticTiming } from "../project/projectModel";
+import { createAutomaticReadingWords } from "../teleprompter/automaticTiming";
 import { parseMarkdown } from "./parseMarkdown";
+import { SLIDE_CUE_ICON, SLIDE_CUE_MARKER } from "./slideCues";
 
 describe("parseMarkdown", () => {
   it("does not expose Markdown markers as spoken words", () => {
@@ -53,5 +56,21 @@ describe("parseMarkdown", () => {
     expect(document.tokens.map(({ displayText }) => displayText)).toEqual(["important", "very", "important", "text"]);
     expect(document.tokens[0].emphasisStyles).toEqual(["strong"]);
     expect(document.tokens[1].emphasisStyles).toEqual(["strong", "emphasis"]);
+  });
+
+  it("anchors invisible slide cues to word boundaries without changing text or duration", () => {
+    const plain = `## Hola **mundo**.\r\n\r\nAdiós ${SLIDE_CUE_ICON}`;
+    const source = `${SLIDE_CUE_MARKER}## Ho${SLIDE_CUE_MARKER}la ${SLIDE_CUE_MARKER}**mundo**.\r\n\r\n${SLIDE_CUE_MARKER}Adiós ${SLIDE_CUE_ICON}${SLIDE_CUE_MARKER}`;
+    const document = parseMarkdown(source);
+    const withoutCues = parseMarkdown(plain);
+
+    expect([...document.slideCuePositions]).toEqual([0, 1, 2, 4]);
+    expect(document.visibleText).toBe(withoutCues.visibleText);
+    expect(document.spokenText).toBe(withoutCues.spokenText);
+    expect(document.blocks).toEqual(withoutCues.blocks);
+    expect(document.tokens[1].sourceStart).toBe(source.indexOf("mundo"));
+    expect(document.tokens[2].sourceEnd).toBe(source.indexOf("Adiós") + "Adiós".length);
+    expect(createAutomaticReadingWords(document, defaultAutomaticTiming).map((word) => word.durationMilliseconds))
+      .toEqual(createAutomaticReadingWords(withoutCues, defaultAutomaticTiming).map((word) => word.durationMilliseconds));
   });
 });

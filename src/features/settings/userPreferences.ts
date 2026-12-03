@@ -3,6 +3,7 @@ import { defaultUserPreferences } from "../project/projectModel";
 import { isPresetThemeId } from "./themes";
 
 export const USER_PREFERENCES_KEY = "scriptarc.user-preferences.v1";
+export const FOCUS_HEIGHT = { min: 25, max: 75, step: 5 } as const;
 
 type PreferenceStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -39,6 +40,7 @@ export function loadUserPreferences(storage: PreferenceStorage = window.localSto
       theme: resolveTheme(value.theme, customThemes),
       customThemes,
       defaultFontSize: boundedNumber(value.defaultFontSize, 30, 96, defaultUserPreferences.defaultFontSize),
+      focusHeight: boundedNumber(value.focusHeight, FOCUS_HEIGHT.min, FOCUS_HEIGHT.max, defaultUserPreferences.focusHeight),
       defaultWordsPerMinute: boundedNumber(value.defaultWordsPerMinute, 80, 240, defaultUserPreferences.defaultWordsPerMinute),
       defaultLanguage: isLanguage(value.defaultLanguage) ? value.defaultLanguage : defaultUserPreferences.defaultLanguage,
       countdownSeconds: [0, 3, 5, 10].includes(value.countdownSeconds as number)

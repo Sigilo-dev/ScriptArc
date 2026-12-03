@@ -4,6 +4,7 @@ import type { CustomTheme, Language, PresetThemeId, ThemeId, ThemePalette } from
 import { AUTOMATIC_TIMING_LIMITS } from "../teleprompter/automaticTiming";
 import { translate, type UiTextKey } from "../../shared/localization";
 import { THEME_OPTIONS } from "./themes";
+import { FOCUS_HEIGHT } from "./userPreferences";
 
 const props = defineProps<{
   interfaceLanguage: Language;
@@ -12,6 +13,7 @@ const props = defineProps<{
   language: Language;
   wordsPerMinute: number;
   fontSize: number;
+  focusHeight: number;
   countdownSeconds: number;
   hideControlsAutomatically: boolean;
 }>();
@@ -26,6 +28,7 @@ const emit = defineEmits<{
   "update:language": [value: Language];
   "update:wordsPerMinute": [value: number];
   "update:fontSize": [value: number];
+  "update:focusHeight": [value: number];
   "update:countdownSeconds": [value: number];
   "update:hideControlsAutomatically": [value: boolean];
 }>();
@@ -283,6 +286,19 @@ function updatePaletteColor(key: keyof ThemePalette, event: Event) {
         step="2"
         :value="fontSize"
         @input="emit('update:fontSize', Number(($event.target as HTMLInputElement).value))"
+      >
+    </label>
+
+    <label class="settings-range">
+      <span><span>{{ t('focusHeight') }}</span><output>{{ focusHeight }}%</output></span>
+      <input
+        type="range"
+        :min="FOCUS_HEIGHT.min"
+        :max="FOCUS_HEIGHT.max"
+        :step="FOCUS_HEIGHT.step"
+        :value="focusHeight"
+        :aria-label="t('focusHeight')"
+        @input="emit('update:focusHeight', Number(($event.target as HTMLInputElement).value))"
       >
     </label>
   </section>

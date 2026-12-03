@@ -49,6 +49,7 @@ export interface UserPreferences {
   theme: ThemeId;
   customThemes: CustomTheme[];
   defaultFontSize: number;
+  focusHeight: number;
   defaultWordsPerMinute: number;
   defaultLanguage: Language;
   countdownSeconds: number;
@@ -97,6 +98,7 @@ export interface ParsedMarkdownDocument {
   spokenText: string;
   blocks: MarkdownBlock[];
   tokens: MarkdownToken[];
+  slideCuePositions: ReadonlySet<number>;
 }
 
 export interface ReadingWord extends MarkdownToken {

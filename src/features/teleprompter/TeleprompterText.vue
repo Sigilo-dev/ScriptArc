@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { translate, type UiTextKey } from "../../shared/localization";
 import type { Language } from "../../shared/types";
 import type { MarkdownBlock, ReadingWord } from "../../shared/types";
@@ -8,11 +8,15 @@ const props = defineProps<{
   blocks: MarkdownBlock[];
   words: ReadingWord[];
   cursor: number;
+  focusHeight: number;
   interfaceLanguage: Language;
 }>();
 const t = (key: UiTextKey) => translate(props.interfaceLanguage, key);
 
 const wordElements = new Map<number, HTMLElement>();
+const viewport = ref<HTMLElement | null>(null);
+const text = ref<HTMLElement | null>(null);
+let resizeObserver: ResizeObserver | undefined;
 let lastAppliedCursor = -1;
 
 function indexes(block: MarkdownBlock): number[] {
@@ -29,6 +33,17 @@ function setWordElement(element: unknown, index: number) {
   else wordElements.delete(index);
 }
 
+function scrollToCursor(behavior: "auto" | "smooth" = "auto") {
+  const container = viewport.value;
+  if (!container) return;
+  const word = wordElements.get(Math.min(props.cursor, props.words.length - 1));
+  const line = word?.getClientRects()[0];
+  if (!line) return;
+  const focus = container.getBoundingClientRect().top + container.clientHeight * props.focusHeight / 100;
+  const top = container.scrollTop + line.top + line.height / 2 - focus;
+  container.scrollTo({ top, behavior });
+}
+
 function syncCursor(resetAll = false) {
   const start = resetAll || lastAppliedCursor < 0 ? 0 : Math.min(lastAppliedCursor, props.cursor);
   const end = resetAll || lastAppliedCursor < 0
@@ -43,24 +58,36 @@ function syncCursor(resetAll = false) {
     else element.removeAttribute("aria-current");
   }
   lastAppliedCursor = props.cursor;
-  const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-  void nextTick(() => wordElements.get(props.cursor)?.scrollIntoView({ behavior, block: "center" }));
+  const smooth = !resetAll && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  scrollToCursor(smooth ? "smooth" : "auto");
 }
 
 watch(() => props.cursor, () => syncCursor(), { flush: "post" });
-watch(() => props.words, () => {
-  void nextTick(() => syncCursor(true));
-}, { flush: "post" });
-onMounted(() => syncCursor(true));
+watch(() => props.words, () => syncCursor(true), { flush: "post" });
+watch(() => props.focusHeight, () => scrollToCursor(), { flush: "post" });
+watch(text, (element, previous) => {
+  if (previous) resizeObserver?.unobserve(previous);
+  if (element) resizeObserver?.observe(element);
+});
+onMounted(() => {
+  syncCursor(true);
+  resizeObserver = new ResizeObserver(() => scrollToCursor());
+  if (viewport.value) resizeObserver.observe(viewport.value);
+  if (text.value) resizeObserver.observe(text.value);
+});
+onBeforeUnmount(() => resizeObserver?.disconnect());
 </script>
 
 <template>
   <section
+    ref="viewport"
     class="prompter-view"
+    :style="{ '--focus-height': `${focusHeight}dvh` }"
     :aria-label="t('prompter')"
   >
     <div
       v-if="words.length"
+      ref="text"
       v-memo="[words]"
       class="prompter-text"
     >

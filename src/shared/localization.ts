@@ -26,6 +26,8 @@ const UI_TEXT = {
     retreatWord: "Retroceder",
     startRecordingHint: "Pulsa RECORD y avanza con", restart: "Reiniciar", previousWord: "Palabra anterior", nextWord: "Siguiente palabra",
     decreaseFont: "Reducir tamaño de letra", increaseFont: "Aumentar tamaño de letra", fullscreen: "Pantalla completa", exitFullscreen: "Salir de pantalla completa",
+    focusHeight: "Altura del foco de lectura", raiseFocus: "Subir foco de lectura", lowerFocus: "Bajar foco de lectura",
+    minimizeWindow: "Minimizar ventana", closeWindow: "Cerrar ventana", minimizeFailed: "No se pudo minimizar ScriptArc.",
     fullscreenShortcut: "Pantalla completa (Esc)", exitFullscreenShortcut: "Salir de pantalla completa (Esc)", record: "● RECORD", rerecord: "● REGRABAR",
     stopRecording: "■ DETENER", controls: "Controles del teleprompter", unsavedTitle: "Cambios sin guardar",
     unsavedDescription: "¿Quieres guardar los cambios de {name} antes de continuar?", cancel: "Cancelar", discard: "No guardar",
@@ -43,6 +45,7 @@ const UI_TEXT = {
     keyArrowRight: "Flecha derecha", keyArrowLeft: "Flecha izquierda", keySpace: "Barra espaciadora",
     markdownToolbar: "Formato Markdown", insertHeading: "Insertar título", heading: "Título", insertBold: "Insertar negrita", bold: "Negrita",
     insertItalic: "Insertar cursiva", italic: "Cursiva", insertStrike: "Insertar tachado", strikethrough: "Tachado",
+    insertSlideCue: "Insertar aviso de cambio de diapositiva", slideCue: "Cambiar de diapositiva",
     markdownText: "Texto en Markdown", scriptPlaceholder: "Coloca tu texto aquí...", settingsPanel: "Preferencias de lectura",
   },
   en: {
@@ -70,6 +73,8 @@ const UI_TEXT = {
     retreatWord: "Go back",
     startRecordingHint: "Press RECORD, then advance with", restart: "Restart", previousWord: "Previous word", nextWord: "Next word",
     decreaseFont: "Decrease text size", increaseFont: "Increase text size", fullscreen: "Fullscreen", exitFullscreen: "Exit fullscreen",
+    focusHeight: "Reading focus height", raiseFocus: "Raise reading focus", lowerFocus: "Lower reading focus",
+    minimizeWindow: "Minimize window", closeWindow: "Close window", minimizeFailed: "Could not minimize ScriptArc.",
     fullscreenShortcut: "Fullscreen (Esc)", exitFullscreenShortcut: "Exit fullscreen (Esc)", record: "● RECORD", rerecord: "● RECORD AGAIN",
     stopRecording: "■ STOP", controls: "Teleprompter controls", unsavedTitle: "Unsaved changes",
     unsavedDescription: "Would you like to save changes to {name} before continuing?", cancel: "Cancel", discard: "Discard",
@@ -87,6 +92,7 @@ const UI_TEXT = {
     keyArrowRight: "Right arrow", keyArrowLeft: "Left arrow", keySpace: "Space bar",
     markdownToolbar: "Markdown formatting", insertHeading: "Insert heading", heading: "Heading", insertBold: "Insert bold", bold: "Bold",
     insertItalic: "Insert italic", italic: "Italic", insertStrike: "Insert strikethrough", strikethrough: "Strikethrough",
+    insertSlideCue: "Insert slide change cue", slideCue: "Change slide",
     markdownText: "Markdown text", scriptPlaceholder: "Place your text here...", settingsPanel: "Reading preferences",
   },
 } as const satisfies Record<Language, Record<string, string>>;

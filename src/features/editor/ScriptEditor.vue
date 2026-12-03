@@ -2,6 +2,7 @@
 import { nextTick, ref } from "vue";
 import { translate, type UiTextKey } from "../../shared/localization";
 import type { Language } from "../../shared/types";
+import { SLIDE_CUE_ICON, SLIDE_CUE_MARKER } from "../markdown/slideCues";
 
 const props = defineProps<{ modelValue: string; interfaceLanguage: Language }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
@@ -43,6 +44,15 @@ function addHeading() {
 
 function updateText(event: Event) {
   emit("update:modelValue", (event.target as HTMLTextAreaElement).value);
+}
+
+function insertSlideCue() {
+  const field = textarea.value;
+  if (!field) return;
+  const position = field.selectionEnd;
+  field.setRangeText(SLIDE_CUE_MARKER, position, position, "end");
+  emit("update:modelValue", field.value);
+  field.focus();
 }
 </script>
 
@@ -96,6 +106,20 @@ function updateText(event: Event) {
         @click="wrapSelection('~~', '~~')"
       >
         S
+      </button>
+      <span
+        class="toolbar-divider"
+        aria-hidden="true"
+      />
+      <button
+        type="button"
+        class="format-button"
+        :aria-label="t('insertSlideCue')"
+        :title="t('insertSlideCue')"
+        @mousedown.prevent
+        @click="insertSlideCue"
+      >
+        {{ SLIDE_CUE_ICON }}
       </button>
       <span class="toolbar-note">Markdown</span>
     </div>

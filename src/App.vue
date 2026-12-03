@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { exit as exitDesktopApp } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
+import { TauriEvent } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask } from "@tauri-apps/plugin-dialog";
 import ScriptEditor from "./features/editor/ScriptEditor.vue";
 import { parseMarkdown } from "./features/markdown/parseMarkdown";
+import { SLIDE_CUE_ICON } from "./features/markdown/slideCues";
 import { createProject, updateProjectMarkdown } from "./features/project/projectModel";
 import {
   clearRecoveryDraft,
@@ -24,7 +27,7 @@ import {
   startManualRecording,
 } from "./features/teleprompter/manualTiming";
 import SettingsPanel from "./features/settings/SettingsPanel.vue";
-import { loadUserPreferences, saveUserPreferences } from "./features/settings/userPreferences";
+import { FOCUS_HEIGHT, loadUserPreferences, saveUserPreferences } from "./features/settings/userPreferences";
 import TeleprompterText from "./features/teleprompter/TeleprompterText.vue";
 import { formatPlaybackTime } from "./features/teleprompter/playbackState";
 import { translate, translateErrorMessage, type UiTextKey } from "./shared/localization";
@@ -35,6 +38,7 @@ import { THEME_PALETTES } from "./features/settings/themes";
 type Screen = "editor" | "teleprompter";
 type UnsavedChoice = "save" | "discard" | "cancel";
 
+const desktopWindow = isTauri() ? getCurrentWindow() : null;
 const screen = ref<Screen>("editor");
 const userPreferences = ref(loadUserPreferences());
 const t = (key: UiTextKey, values: Record<string, string | number> = {}) => translate(userPreferences.value.interfaceLanguage, key, values);
@@ -43,6 +47,11 @@ const filePath = ref<string | null>(null);
 const savedFingerprint = ref(projectFingerprint(project.value));
 const hasUnsavedChanges = ref(false);
 const displayFileName = computed(() => filePath.value?.split(/[\\/]/u).pop() ?? t("unsavedProject"));
+const focusHeight = computed(() => userPreferences.value.focusHeight);
+const slideCueStyle = computed(() => ({
+  "--slide-cue-top": `${focusHeight.value <= 40 ? 50 : focusHeight.value >= 60 ? 42 : focusHeight.value - 20}%`,
+  "--slide-cue-drift": focusHeight.value <= 40 ? "20px" : "-20px",
+}));
 const appStyle = computed(() => {
   const theme = userPreferences.value.theme;
   const palette = theme.startsWith("custom:")
@@ -67,14 +76,13 @@ const appStyle = computed(() => {
 const sourceMarkdown = computed({
   get: () => project.value.sourceMarkdown,
   set: (markdown: string) => {
+    if (markdown === project.value.sourceMarkdown) return;
     const hadTimings = project.value.manualTimings.length > 0;
-    const sourceChanged = markdown !== project.value.sourceMarkdown;
-    project.value = updateProjectMarkdown(project.value, markdown);
-    if (sourceChanged) {
-      hasUnsavedChanges.value = true;
-      playback.seek(0);
-    }
-    if (sourceChanged && hadTimings) showNotice(t("manualTimingsDiscarded"));
+    const updated = updateProjectMarkdown(project.value, markdown);
+    project.value = updated;
+    hasUnsavedChanges.value = true;
+    playback.seek(updated.lastPosition);
+    if (hadTimings && !updated.manualTimings.length) showNotice(t("manualTimingsDiscarded"));
   },
 });
 const timingMode = computed(() => project.value.timingMode);
@@ -85,7 +93,7 @@ const automaticWords = computed(() => createAutomaticReadingWords(parsedMarkdown
 const words = computed<ReadingWord[]>(() => timingMode.value === "automatic"
   ? automaticWords.value
   : parsedMarkdown.value.tokens.map((token) => ({ ...token, sourceTokenIndex: token.index, durationMilliseconds: 0 })));
-const playback = usePlayback(words, playbackDuration);
+const playback = usePlayback(words, playbackDuration, showSlideCueBetween);
 const { cursor, isPlaying, elapsedMilliseconds, remainingMilliseconds, progressPercent } = playback;
 const notice = ref("");
 const settingsOpen = ref(false);
@@ -93,6 +101,7 @@ const automaticLanguagePicker = ref(false);
 const appRoot = ref<HTMLElement | null>(null);
 const controlsVisible = ref(true);
 const isFullscreen = ref(false);
+const activeSlideCue = ref<number | null>(null);
 const countdown = ref<number | null>(null);
 const countdownPurpose = ref<"playback" | "recording" | null>(null);
 const appReady = ref(false);
@@ -100,6 +109,10 @@ const unsavedDialogOpen = ref(false);
 let unsavedChoiceResolver: ((choice: UnsavedChoice) => void) | null = null;
 let windowCloseInProgress = false;
 let closeListener: (() => void) | undefined;
+let fullscreenTransition: Promise<void> | undefined;
+let slideCueTimer: number | undefined;
+let lastSlideCuePosition = -1;
+let slideCueSequence = 0;
 let noticeTimeout: number | undefined;
 let controlsHideTimeout: number | undefined;
 let countdownTimer: number | undefined;
@@ -147,6 +160,7 @@ function showNotice(message: string) {
 }
 
 function persistRecoveryDraft(value = project.value) {
+  window.clearTimeout(recoveryTimer);
   recoveryTimer = undefined;
   try {
     if (hasUnsavedChanges.value) {
@@ -185,6 +199,7 @@ function resetToNewProject() {
 
 function start(mode: TimingMode) {
   cancelCountdown();
+  resetSlideCue();
   settingsOpen.value = false;
   automaticLanguagePicker.value = false;
   stopRecording();
@@ -233,12 +248,7 @@ function handleUnsavedDialogKeydown(event: KeyboardEvent) {
 async function confirmLeavingDirtyProject(): Promise<boolean> {
   if (!hasUnsavedChanges.value) return true;
   const choice = await requestUnsavedChoice();
-  if (choice === "cancel") return false;
-  if (choice === "discard") {
-    clearRecoveryDraft();
-    return true;
-  }
-  return saveProject();
+  return choice === "discard" || (choice === "save" && await saveProject());
 }
 
 async function createNewProject() {
@@ -284,7 +294,7 @@ async function saveProject(saveAs = false): Promise<boolean> {
     filePath.value = savedPath ?? filePath.value;
     savedFingerprint.value = projectFingerprint(updated);
     hasUnsavedChanges.value = false;
-    clearRecoveryDraft();
+    persistRecoveryDraft();
     showNotice(t("saveNotice"));
     return true;
   } catch (error) {
@@ -294,30 +304,52 @@ async function saveProject(saveAs = false): Promise<boolean> {
 }
 
 async function requestWindowClose() {
-  if (windowCloseInProgress) return;
+  if (!desktopWindow || windowCloseInProgress || unsavedDialogOpen.value) return;
   windowCloseInProgress = true;
-  persistRecoveryDraft();
+  let discardedChanges = false;
   try {
-    if (!(await confirmLeavingDirtyProject())) {
-      windowCloseInProgress = false;
-      return;
-    }
-    // Destroy bypasses Tauri's close-request hook, which has already been handled above.
-    // Mark the session clean after an explicit discard so unmount recovery cannot restore it.
-    hasUnsavedChanges.value = false;
-    clearRecoveryDraft();
     cancelCountdown();
-    stopRecording();
     stopPlayback();
-    await getCurrentWindow().destroy();
+    stopRecording();
+    resetSlideCue();
+    await nextTick();
+    persistRecoveryDraft();
+    if (hasUnsavedChanges.value && await desktopWindow.isMinimized()) {
+      await desktopWindow.unminimize();
+    }
+    if (!(await confirmLeavingDirtyProject())) return;
+
+    await exitFullscreen();
+    discardedChanges = hasUnsavedChanges.value;
+    hasUnsavedChanges.value = false;
+    persistRecoveryDraft();
+    await exitDesktopApp();
   } catch (error) {
-    windowCloseInProgress = false;
+    if (discardedChanges) hasUnsavedChanges.value = true;
+    persistRecoveryDraft();
     showNotice(error instanceof Error ? error.message : t("closeFailed"));
+  } finally {
+    windowCloseInProgress = false;
+  }
+}
+
+async function minimizeWindow() {
+  if (!desktopWindow || windowCloseInProgress) return;
+  try {
+    await exitFullscreen();
+    await desktopWindow.minimize();
+  } catch {
+    showNotice(t("minimizeFailed"));
   }
 }
 
 function handlePrompterKey(event: KeyboardEvent) {
-  if (screen.value !== "teleprompter") return;
+  if (screen.value !== "teleprompter" || unsavedDialogOpen.value || windowCloseInProgress) return;
+  if (event.key === "Escape" && isFullscreen.value) {
+    event.preventDefault();
+    void toggleFullscreen();
+    return;
+  }
   if (countdown.value !== null) {
     if (event.key === "Escape") cancelCountdown();
     else if (event.key === " " || event.key === "ArrowRight") {
@@ -345,17 +377,17 @@ function handlePrompterKey(event: KeyboardEvent) {
       break;
     case "Home":
       event.preventDefault();
-      if (!isRecording.value) playback.restart();
+      if (!isRecording.value) restartPlayback();
       break;
     case "End":
       event.preventDefault();
-      if (!isRecording.value && !(timingMode.value === "manual" && manualSession.value.status === "ready")) playback.seek(words.value.length);
+      if (!isRecording.value && !(timingMode.value === "manual" && manualSession.value.status === "ready")) {
+        playback.seek(words.value.length);
+        resetSlideCue();
+      }
       break;
     case "Escape":
-      if (document.fullscreenElement) {
-        event.preventDefault();
-        void document.exitFullscreen();
-      } else if (!isFullscreen.value) returnToEditor();
+      returnToEditor();
       break;
   }
 }
@@ -379,12 +411,8 @@ onMounted(async () => {
   window.addEventListener("mousemove", handlePrompterPointer);
   document.addEventListener("fullscreenchange", handleFullscreenChange);
   try {
-    if (isTauri()) {
-      closeListener = await getCurrentWindow().onCloseRequested((event) => {
-        event.preventDefault();
-        if (windowCloseInProgress || unsavedDialogOpen.value) return;
-        void requestWindowClose();
-      });
+    if (desktopWindow) {
+      closeListener = await desktopWindow.listen(TauriEvent.WINDOW_CLOSE_REQUESTED, () => void requestWindowClose());
     } else {
       window.addEventListener("beforeunload", handleBrowserClose);
     }
@@ -417,11 +445,12 @@ onBeforeUnmount(() => {
   persistRecoveryDraft();
   stopPlayback();
   cancelCountdown();
+  resetSlideCue();
   window.removeEventListener("keydown", handlePrompterKey);
   window.removeEventListener("mousemove", handlePrompterPointer);
   window.removeEventListener("beforeunload", handleBrowserClose);
   document.removeEventListener("fullscreenchange", handleFullscreenChange);
-  closeListener?.();
+  void closeListener?.();
   if (noticeTimeout !== undefined) window.clearTimeout(noticeTimeout);
   if (controlsHideTimeout !== undefined) window.clearTimeout(controlsHideTimeout);
   if (recoveryTimer !== undefined) window.clearTimeout(recoveryTimer);
@@ -446,6 +475,7 @@ function returnToEditor() {
   cancelCountdown();
   stopRecording();
   stopPlayback();
+  resetSlideCue();
   screen.value = "editor";
 }
 
@@ -465,10 +495,33 @@ function retreat() {
     if (manualSession.value.cursor !== previousCursor) hasUnsavedChanges.value = true;
     project.value = { ...project.value, manualTimings: manualSession.value.timings };
     playback.seek(manualSession.value.cursor);
+    resetSlideCue();
     return;
   }
   stopRecording();
   playback.previous();
+  resetSlideCue();
+}
+
+function resetSlideCue() {
+  window.clearTimeout(slideCueTimer);
+  slideCueTimer = undefined;
+  activeSlideCue.value = null;
+  lastSlideCuePosition = -1;
+}
+
+function showSlideCueBetween(firstPosition: number, lastPosition: number) {
+  if (screen.value !== "teleprompter" || windowCloseInProgress) return;
+  const cues = parsedMarkdown.value.slideCuePositions;
+  if (!cues.size) return;
+  for (let position = lastPosition; position >= firstPosition; position -= 1) {
+    if (!cues.has(position)) continue;
+    window.clearTimeout(slideCueTimer);
+    lastSlideCuePosition = position;
+    activeSlideCue.value = ++slideCueSequence;
+    slideCueTimer = window.setTimeout(() => { activeSlideCue.value = null; }, 1000);
+    return;
+  }
 }
 
 function runWithCountdown(action: () => void, purpose: "playback" | "recording", seconds = userPreferences.value.countdownSeconds) {
@@ -517,7 +570,8 @@ function beginRecording() {
   manualSession.value = startManualRecording(createManualRecordingSession(words.value.length), performance.now());
   project.value = { ...project.value, timingMode: "manual", manualTimings: [] };
   hasUnsavedChanges.value = true;
-  playback.restart();
+  restartPlayback();
+  showSlideCueBetween(0, 0);
   showNotice(t("recordingStarted"));
 }
 
@@ -538,10 +592,12 @@ function recordCurrentWord() {
     stopRecording();
     return;
   }
+  const previousCursor = manualSession.value.cursor;
   manualSession.value = advanceManualRecording(manualSession.value, performance.now());
   project.value = { ...project.value, manualTimings: manualSession.value.timings };
   hasUnsavedChanges.value = true;
   playback.seek(manualSession.value.cursor);
+  showSlideCueBetween(previousCursor + 1, manualSession.value.cursor);
   if (manualSession.value.status === "review") showNotice(t("recordingDone"));
 }
 
@@ -572,10 +628,16 @@ function togglePlayback() {
     return;
   }
   if (userPreferences.value.playbackCountdownEnabled) {
-    runWithCountdown(playback.play, "playback", userPreferences.value.playbackCountdownSeconds);
+    runWithCountdown(startPlayback, "playback", userPreferences.value.playbackCountdownSeconds);
   } else {
-    playback.play();
+    startPlayback();
   }
+}
+
+function startPlayback() {
+  if (cursor.value >= words.value.length) resetSlideCue();
+  playback.play();
+  if (cursor.value !== lastSlideCuePosition) showSlideCueBetween(cursor.value, cursor.value);
 }
 
 function playbackDuration(word: ReadingWord): number {
@@ -588,13 +650,23 @@ function stopPlayback() {
   playback.pause();
 }
 
+function restartPlayback() {
+  playback.restart();
+  resetSlideCue();
+}
+
 function seekFromProgress(event: Event) {
   playback.seekToProgress(Number((event.target as HTMLInputElement).value));
+  resetSlideCue();
 }
 
 function adjustFontSize(amount: number) {
   project.value.teleprompterSettings.fontSize = Math.max(30, Math.min(96, project.value.teleprompterSettings.fontSize + amount));
   hasUnsavedChanges.value = true;
+}
+
+function adjustFocusHeight(amount: number) {
+  userPreferences.value.focusHeight = Math.max(FOCUS_HEIGHT.min, Math.min(FOCUS_HEIGHT.max, focusHeight.value + amount));
 }
 
 function updateTheme(value: ThemeId) { userPreferences.value.theme = value; }
@@ -625,12 +697,31 @@ function updateProjectWordsPerMinute(value: number) {
 }
 function updateFontSize(value: number) { userPreferences.value.defaultFontSize = value; }
 
+async function setFullscreen(value: boolean) {
+  if (desktopWindow) {
+    await desktopWindow.setFullscreen(value);
+    isFullscreen.value = value;
+  } else if (value) {
+    await appRoot.value?.requestFullscreen();
+  } else if (document.fullscreenElement) {
+    await document.exitFullscreen();
+  }
+}
+
+async function exitFullscreen() {
+  await fullscreenTransition;
+  if (isFullscreen.value) await setFullscreen(false);
+}
+
 async function toggleFullscreen() {
+  if (fullscreenTransition) return;
+  fullscreenTransition = setFullscreen(!isFullscreen.value);
   try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await appRoot.value?.requestFullscreen();
+    await fullscreenTransition;
   } catch {
     showNotice(t("fullscreenError"));
+  } finally {
+    fullscreenTransition = undefined;
   }
 }
 </script>
@@ -669,6 +760,7 @@ async function toggleFullscreen() {
         :language="userPreferences.defaultLanguage"
         :words-per-minute="userPreferences.defaultWordsPerMinute"
         :font-size="userPreferences.defaultFontSize"
+        :focus-height="focusHeight"
         :countdown-seconds="userPreferences.countdownSeconds"
         :hide-controls-automatically="userPreferences.hideControlsAutomatically"
         @update:interface-language="updateInterfaceLanguage"
@@ -679,6 +771,7 @@ async function toggleFullscreen() {
         @update:language="updateLanguage"
         @update:words-per-minute="updateWordsPerMinute"
         @update:font-size="updateFontSize"
+        @update:focus-height="userPreferences.focusHeight = $event"
         @update:countdown-seconds="userPreferences.countdownSeconds = $event"
         @update:hide-controls-automatically="userPreferences.hideControlsAutomatically = $event"
         @close="settingsOpen = false"
@@ -708,7 +801,7 @@ async function toggleFullscreen() {
             <button
               class="button button-primary"
               type="button"
-              :disabled="!sourceMarkdown.trim()"
+              :disabled="!parsedMarkdown.tokens.length"
               :aria-expanded="automaticLanguagePicker"
               @click="automaticLanguagePicker = !automaticLanguagePicker"
             >
@@ -717,7 +810,7 @@ async function toggleFullscreen() {
             <button
               class="button button-secondary"
               type="button"
-              :disabled="!sourceMarkdown.trim()"
+              :disabled="!parsedMarkdown.tokens.length"
               @click="start('manual')"
             >
               {{ t('manual') }}
@@ -820,16 +913,38 @@ async function toggleFullscreen() {
         <span class="mode-label">
           {{ timingMode === "automatic" ? t('autoMode') : t('manualMode') }}{{ isRecording ? ` · ${t('recording')}` : "" }}
         </span>
-        <button
-          class="icon-button"
-          type="button"
-          :aria-label="t('settings')"
-          :title="t('settings')"
-          :aria-expanded="settingsOpen"
-          @click="settingsOpen = !settingsOpen"
-        >
-          ⚙
-        </button>
+        <div class="prompter-toolbar-actions">
+          <button
+            class="icon-button"
+            type="button"
+            :aria-label="t('settings')"
+            :title="t('settings')"
+            :aria-expanded="settingsOpen"
+            @click="settingsOpen = !settingsOpen"
+          >
+            ⚙
+          </button>
+          <template v-if="desktopWindow && isFullscreen">
+            <button
+              class="icon-button"
+              type="button"
+              :aria-label="t('minimizeWindow')"
+              :title="t('minimizeWindow')"
+              @click="minimizeWindow"
+            >
+              −
+            </button>
+            <button
+              class="icon-button"
+              type="button"
+              :aria-label="t('closeWindow')"
+              :title="t('closeWindow')"
+              @click="requestWindowClose"
+            >
+              ×
+            </button>
+          </template>
+        </div>
       </header>
       <SettingsPanel
         v-if="settingsOpen"
@@ -839,6 +954,7 @@ async function toggleFullscreen() {
         :language="userPreferences.defaultLanguage"
         :words-per-minute="userPreferences.defaultWordsPerMinute"
         :font-size="userPreferences.defaultFontSize"
+        :focus-height="focusHeight"
         :countdown-seconds="userPreferences.countdownSeconds"
         :hide-controls-automatically="userPreferences.hideControlsAutomatically"
         @update:interface-language="updateInterfaceLanguage"
@@ -849,6 +965,7 @@ async function toggleFullscreen() {
         @update:language="updateLanguage"
         @update:words-per-minute="updateWordsPerMinute"
         @update:font-size="updateFontSize"
+        @update:focus-height="userPreferences.focusHeight = $event"
         @update:countdown-seconds="userPreferences.countdownSeconds = $event"
         @update:hide-controls-automatically="userPreferences.hideControlsAutomatically = $event"
         @close="settingsOpen = false"
@@ -888,8 +1005,17 @@ async function toggleFullscreen() {
         :blocks="parsedMarkdown.blocks"
         :words="words"
         :cursor="cursor"
+        :focus-height="focusHeight"
         :interface-language="userPreferences.interfaceLanguage"
       />
+      <span
+        v-if="activeSlideCue !== null"
+        :key="activeSlideCue"
+        class="slide-cue"
+        :style="slideCueStyle"
+        role="img"
+        :aria-label="t('slideCue')"
+      >{{ SLIDE_CUE_ICON }}</span>
       <p
         class="notice notice-dark"
         role="status"
@@ -985,7 +1111,7 @@ async function toggleFullscreen() {
             :aria-label="t('restart')"
             :title="`${t('restart')} (Home)`"
             :disabled="isRecording || countdown !== null"
-            @click="playback.restart"
+            @click="restartPlayback"
           >
             ↺
           </button>
@@ -1041,6 +1167,26 @@ async function toggleFullscreen() {
             @click="adjustFontSize(4)"
           >
             A+
+          </button>
+          <button
+            class="button button-secondary"
+            type="button"
+            :aria-label="t('raiseFocus')"
+            :title="t('raiseFocus')"
+            :disabled="focusHeight <= FOCUS_HEIGHT.min"
+            @click="adjustFocusHeight(-FOCUS_HEIGHT.step)"
+          >
+            ↑
+          </button>
+          <button
+            class="button button-secondary"
+            type="button"
+            :aria-label="t('lowerFocus')"
+            :title="t('lowerFocus')"
+            :disabled="focusHeight >= FOCUS_HEIGHT.max"
+            @click="adjustFocusHeight(FOCUS_HEIGHT.step)"
+          >
+            ↓
           </button>
           <button
             class="button button-secondary"
