@@ -1,6 +1,6 @@
 [package]
 name = "scriptarc"
-version = "0.1.0"
+version = "0.1.1"
 description = "Source-available desktop teleprompter, free for non-commercial use, with automatic word-level pacing, manual timing recording, Markdown scripts and configurable themes."
 authors = ["Sigilo"]
 license-file = "../LICENSE"
